@@ -1,0 +1,14 @@
+[Unit]
+Description=LibreOffice HTTP Conversion Service
+After=network.target
+
+[Service]
+Type=simple
+User=libreoffice
+WorkingDirectory=/opt/libreoffice-service
+ExecStart=/usr/bin/python3 /opt/libreoffice-service/server.py --port 9090 --secret CHANGE_ME
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -3,29 +3,34 @@ package services
 import (
 	"log"
 	"sync"
+
+	"bandao-backend/internal/config"
 )
 
 type TaskType string
 
 const (
-	TaskPDFToDOC     TaskType = "pdf_to_doc"
+	TaskPDFToDOC      TaskType = "pdf_to_doc"
 	TaskImageCompress TaskType = "image_compress"
+	TaskConvert       TaskType = "convert"
 )
 
 type Task struct {
-	ID       string
-	Type     TaskType
-	InputPath  string
-	OutputPath string
-	Status   string // pending, running, done, failed
-	Error    string
-	Done     chan struct{}
+	ID           string
+	Type         TaskType
+	InputPath    string
+	OutputPath   string
+	OutputFormat string         // for TaskConvert: target format (e.g. "docx", "pdf")
+	Cfg          *config.Config // needed for LibreOffice path
+	Status       string         // pending, running, done, failed
+	Error        string
+	Done         chan struct{}
 }
 
 type TaskQueue struct {
-	tasks   map[string]*Task
-	mu      sync.RWMutex
-	sem     chan struct{}
+	tasks map[string]*Task
+	mu    sync.RWMutex
+	sem   chan struct{}
 }
 
 func NewTaskQueue(maxConcurrent int) *TaskQueue {
@@ -67,6 +72,8 @@ func (q *TaskQueue) execute(task *Task) {
 		err = convertPDFToDOC(task.InputPath, task.OutputPath)
 	case TaskImageCompress:
 		err = compressImage(task.InputPath, task.OutputPath)
+	case TaskConvert:
+		err = executeConvert(task)
 	default:
 		err = ErrUnsupportedTask
 	}
@@ -83,4 +90,11 @@ func (q *TaskQueue) execute(task *Task) {
 	q.mu.Unlock()
 
 	close(task.Done)
+}
+
+func executeConvert(task *Task) error {
+	if task.Cfg == nil {
+		return ErrUnsupportedTask
+	}
+	return convertWithLibreOffice(task.Cfg, task.InputPath, task.OutputFormat, task.OutputPath)
 }

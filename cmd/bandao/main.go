@@ -102,6 +102,7 @@ func main() {
 		// 文件转换
 		internal.POST("/convert/pdf-to-doc", h.ConvertPDFToDoc)
 		internal.POST("/convert/image-compress", h.ConvertImageCompress)
+		internal.POST("/convert/format", h.ConvertFormat)
 	}
 
 	fmt.Printf("办到后端服务启动: %s\n", cfg.Server.Address)

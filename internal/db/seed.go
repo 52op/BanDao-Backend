@@ -52,6 +52,11 @@ func SeedTools(db *sql.DB) error {
 		{"markdown-preview", "Markdown 预览", "实时预览 Markdown，支持导出 HTML", "FileCode", "document", 7, false, "frontend"},
 		{"pdf-merge", "PDF 合并", "多个 PDF 文件合并为一个", "FileText", "document", 8, false, "frontend"},
 		{"image-crop", "图片裁剪", "裁剪、调整图片尺寸，支持批量下载", "Crop", "image", 9, false, "frontend"},
+		{"pdf-to-word", "PDF 转 Word", "将 PDF 文件转换为 Word 文档，支持 DOCX/DOC", "FileText", "document", 10, false, "go"},
+		{"word-to-pdf", "Word 转 PDF", "将 Word 文档转换为 PDF 文件", "FileText", "document", 11, false, "go"},
+		{"excel-to-pdf", "Excel 转 PDF", "将 Excel 表格转换为 PDF 文件", "FileText", "document", 12, false, "go"},
+		{"ppt-to-pdf", "PPT 转 PDF", "将 PowerPoint 演示文稿转换为 PDF", "FileText", "document", 13, false, "go"},
+		{"format-convert", "格式转换", "支持 PDF/Word/Excel/PPT/HTML/RTF 等格式互转", "FileCode", "document", 14, false, "go"},
 	}
 
 	for _, t := range tools {

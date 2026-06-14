@@ -67,6 +67,8 @@ allowed_origins = ["https://bandao.it0731.cn"]
 
 [convert]
 libreoffice_path = "/usr/bin/libreoffice"
+libreoffice_api_url = ""            # 留空=本地调用，填地址=远程 HTTP 服务
+libreoffice_secret = ""             # 远程服务访问密钥
 temp_dir = "/var/lib/bandao/convert"
 max_concurrent = 3
 cleanup_age_hours = 24
@@ -87,6 +89,8 @@ internal/
 ├── middleware/            # CORS + 认证
 ├── services/             # 任务队列 + 文件转换 + 清理
 └── utils/                # 响应工具函数
+tools/
+└── libreoffice-service/  # Debian 端 LibreOffice HTTP 包装服务
 ```
 
 ## 部署
@@ -132,6 +136,63 @@ git push origin v0.0.1
 ```
 
 详见 [.github/workflows/release.yml](.github/workflows/release.yml)。
+
+## 远程 LibreOffice 服务 (`tools/libreoffice-service/`)
+
+当 Go 后端运行在 Windows（不支持 LibreOffice）时，通过 HTTP 调用远程 Debian VM 上的 LibreOffice。
+
+### 工作原理
+
+```
+Go 后端 (Windows)
+  → HTTP POST 文件到 Debian:9090/convert
+    → Debian 调用 LibreOffice headless 转换
+    → 返回转换后文件
+```
+
+`config.toml` 中 `libreoffice_api_url` **留空**为本地模式（直接调 soffice），**填地址**为远程模式。
+
+### 部署到 Debian 12
+
+```bash
+# 1. 上传 tools/libreoffice-service/ 下的 server.py 和 setup.sh 到 Debian
+scp server.py setup.sh root@<debian-ip>:/tmp/
+
+# 2. 安装（密钥自定义，传空则不限制）
+ssh root@<debian-ip>
+sudo bash setup.sh my-secret-key
+
+# 3. 验证
+curl http://localhost:9090/health
+# 返回 {"status":"ok"}
+```
+
+安装脚本自动完成：安装 LibreOffice（writer/calc/impress）、创建 systemd 服务、开机自启。
+
+### Go 后端配置
+
+编辑 `config.toml`：
+
+```toml
+[convert]
+libreoffice_path = ""
+libreoffice_api_url = "http://<debian-ip>:9090"
+libreoffice_secret = "my-secret-key"
+```
+
+重新编译运行即可。
+
+### 文件说明
+
+| 文件 | 说明 |
+|------|------|
+| `server.py` | Python HTTP 服务，接收文件并调用 LibreOffice 转换，仅依赖标准库 |
+| `setup.sh` | 一键安装脚本：安装 LibreOffice、部署服务、创建 systemd 单元 |
+| `libreoffice-service.service` | systemd 服务文件模板 |
+
+### 支持的转换格式
+
+PDF、DOC/DOCX、XLS/XLSX、PPT/PPTX、ODT/ODS/ODP、HTML、RTF、TXT、CSV
 
 ## 许可
 

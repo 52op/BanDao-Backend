@@ -30,10 +30,12 @@ type SecurityConfig struct {
 }
 
 type ConvertConfig struct {
-	LibreOfficePath string `toml:"libreoffice_path"`
-	TempDir         string `toml:"temp_dir"`
-	MaxConcurrent   int    `toml:"max_concurrent"`
-	CleanupAgeHours int    `toml:"cleanup_age_hours"`
+	LibreOfficePath   string `toml:"libreoffice_path"`
+	LibreOfficeAPIURL string `toml:"libreoffice_api_url"`   // 远程 LibreOffice HTTP 服务地址（留空=本地调用）
+	LibreOfficeSecret string `toml:"libreoffice_secret"`    // 远程服务访问密钥
+	TempDir           string `toml:"temp_dir"`
+	MaxConcurrent     int    `toml:"max_concurrent"`
+	CleanupAgeHours   int    `toml:"cleanup_age_hours"`
 }
 
 type LogConfig struct {
@@ -110,8 +112,12 @@ internal_secret = "%s"
 allowed_origins = [%s]
 
 [convert]
-# LibreOffice 路径（PDF 转 DOC 用）
+# LibreOffice 路径（本地模式用，远程模式留空）
 libreoffice_path = "%s"
+# 远程 LibreOffice HTTP 服务地址（留空=本地模式，如 "http://192.168.1.100:9090"）
+libreoffice_api_url = ""
+# 远程服务访问密钥（与 Debian 端 --secret 一致）
+libreoffice_secret = ""
 # 临时文件目录
 temp_dir = "%s"
 # 最大并发转换数
