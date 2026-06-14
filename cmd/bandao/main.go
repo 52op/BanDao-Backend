@@ -41,7 +41,15 @@ func main() {
 
 	h := handlers.New(database, cfg, queue)
 
+	// 根据配置设置 GIN 模式
+	if cfg.Log.Level != "debug" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
 	r := gin.New()
+	if cfg.Log.Level == "debug" {
+		r.Use(gin.Logger())
+	}
 	r.Use(gin.Recovery())
 	r.Use(middleware.CORS(cfg.Security.AllowedOrigins))
 

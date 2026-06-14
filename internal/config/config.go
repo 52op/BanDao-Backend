@@ -3,8 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
-	"github.com/pelletier/go-toml/v2"
+	"github.com/BurntSushi/toml"
 )
 
 type Config struct {
@@ -106,7 +107,7 @@ path = "%s"
 # 与 Next.js 共享的内部密钥，Go 只信任此密钥来源的请求
 internal_secret = "%s"
 # CORS 允许的来源
-allowed_origins = %v
+allowed_origins = [%s]
 
 [convert]
 # LibreOffice 路径（PDF 转 DOC 用）
@@ -124,11 +125,16 @@ dir = "%s"
 # 日志级别: debug, info, warn, error
 level = "%s"
 `
+	quotedOrigins := make([]string, len(cfg.Security.AllowedOrigins))
+	for i, o := range cfg.Security.AllowedOrigins {
+		quotedOrigins[i] = fmt.Sprintf("%q", o)
+	}
+
 	content := fmt.Sprintf(tomlStr,
 		cfg.Server.Address,
 		cfg.Database.Path,
 		cfg.Security.InternalSecret,
-		cfg.Security.AllowedOrigins,
+		strings.Join(quotedOrigins, ", "),
 		cfg.Convert.LibreOfficePath,
 		cfg.Convert.TempDir,
 		cfg.Convert.MaxConcurrent,
