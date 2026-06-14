@@ -1,0 +1,31 @@
+# 办到后端服务配置
+
+[server]
+# 监听地址
+address = ":8080"
+
+[database]
+# 数据库文件路径（建议放在项目外，防止升级误删）
+path = "./bandao.db"
+
+[security]
+# 与 Next.js 共享的内部密钥，Go 只信任此密钥来源的请求
+internal_secret = "change-this-internal-secret"
+# CORS 允许的来源
+allowed_origins = ["https://bandao.it0731.cn", "http://localhost:3000"]
+
+[convert]
+# LibreOffice 路径（PDF 转 DOC 用）
+libreoffice_path = "/usr/bin/libreoffice"
+# 临时文件目录
+temp_dir = "./convert_temp"
+# 最大并发转换数
+max_concurrent = 3
+# 临时文件清理时间（小时）
+cleanup_age_hours = 24
+
+[log]
+# 日志目录
+dir = "./logs"
+# 日志级别: debug, info, warn, error
+level = "info"
