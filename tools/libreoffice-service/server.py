@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """
-LibreOffice HTTP 转换服务
+多工具文档转换服务
 部署在 Debian VM 上，Go 后端通过 HTTP 调用
+
+转换路由：
+  PDF → Word/DOCX  → pdf2docx
+  PDF → Excel/XLSX → camelot
+  Office → PDF     → LibreOffice
+  其他             → LibreOffice
 
 用法:
   python3 server.py                    # 默认端口 9090
   python3 server.py --port 9090        # 指定端口
   python3 server.py --secret mykey     # 设置访问密钥
 
-systemd 服务文件见同目录 libreoffice-service.service
+依赖:
+  sudo apt install libreoffice fonts-liberation ghostscript
+  pip install pdf2docx camelot-py[cv] openpyxl
 """
 
 import argparse
@@ -19,7 +27,6 @@ import sys
 import tempfile
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import parse_qs
 
 # 允许的输出格式
 ALLOWED_FORMATS = {
@@ -37,13 +44,179 @@ FORMAT_EXT = {
     "xls": ".xls", "ppt": ".ppt",
 }
 
+# pdf2docx 原生输出格式（直接从 PDF 提取）
+PDF2DOCX_FORMATS = {"doc", "docx"}
+
+# camelot 输出格式（表格提取）
+CAMELOT_FORMATS = {"xlsx"}
+
 LIBREOFFICE = "/usr/bin/libreoffice"
 SECRET = ""
 
 
+def log(msg):
+    sys.stderr.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+
+
+def run_libreoffice(cmd, timeout=120):
+    """运行 LibreOffice 命令，返回 (returncode, stdout, stderr)"""
+    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    stdout = result.stdout.decode("utf-8", errors="replace")
+    stderr = result.stderr.decode("utf-8", errors="replace")
+    return result.returncode, stdout, stderr
+
+
+def find_output_file(output_dir, base_name, target_ext):
+    """在输出目录中查找转换后的文件"""
+    exact = os.path.join(output_dir, base_name + target_ext)
+    if os.path.exists(exact):
+        return exact
+    for f in sorted(os.listdir(output_dir)):
+        if f.startswith(base_name):
+            return os.path.join(output_dir, f)
+    candidates = sorted(os.listdir(output_dir))
+    if candidates:
+        return os.path.join(output_dir, candidates[0])
+    return None
+
+
+# ── 转换工具 ──────────────────────────────────────────────
+
+def convert_pdf_to_word(input_path, target_format, output_path):
+    """PDF → Word 使用 pdf2docx
+    pdf2docx 只能输出 .docx，如需 .doc 再用 LibreOffice 转一次
+    """
+    try:
+        from pdf2docx import Converter
+        cv = Converter(input_path)
+        cv.convert(output_path)
+        cv.close()
+    except ImportError:
+        return 1, "", "pdf2docx not installed (pip install pdf2docx)"
+    except Exception as e:
+        return 1, "", f"pdf2docx error: {e}"
+
+    # 如果目标是 .doc，用 LibreOffice 从 .docx 转
+    if target_format == "doc":
+        output_dir = os.path.dirname(output_path)
+        docx_path = output_path  # 当前是 .docx
+        rc, stdout, stderr = run_libreoffice([
+            LIBREOFFICE, "--headless",
+            "--convert-to", "doc",
+            "--outdir", output_dir,
+            docx_path,
+        ])
+        if rc == 0:
+            found = find_output_file(output_dir, os.path.splitext(os.path.basename(docx_path))[0], ".doc")
+            if found and found != docx_path:
+                shutil.move(found, output_path.replace(".docx", ".doc"))
+        # 删除中间 .docx
+        if os.path.exists(docx_path):
+            os.remove(docx_path)
+        return rc, stdout, stderr
+
+    return 0, "", ""
+
+
+def convert_pdf_to_excel(input_path, output_path):
+    """PDF → Excel 使用 camelot（表格提取）"""
+    try:
+        import camelot
+        import openpyxl
+    except ImportError:
+        return 1, "", "camelot/openpyxl not installed (pip install 'camelot-py[cv]' openpyxl)"
+
+    try:
+        tables = camelot.read_pdf(input_path, pages="all")
+    except Exception as e:
+        return 1, "", f"camelot read error: {e}"
+
+    if not tables:
+        return 1, "", "no tables found in PDF"
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)  # 删除默认空 sheet
+
+    for i, table in enumerate(tables):
+        ws = wb.create_sheet(f"Table {i + 1}")
+        df = table.df
+        for r_idx, row in enumerate(df.values.tolist(), 1):
+            for c_idx, cell in enumerate(row, 1):
+                ws.cell(row=r_idx, column=c_idx, value=str(cell) if cell else "")
+
+    if not wb.sheetnames:
+        wb.create_sheet("Sheet1")
+
+    wb.save(output_path)
+    return 0, "", ""
+
+
+def convert_with_libreoffice(input_path, target_format, output_dir):
+    """LibreOffice headless 转换"""
+    cmd = [
+        LIBREOFFICE, "--headless",
+        "--convert-to", target_format,
+        "--outdir", output_dir,
+        input_path,
+    ]
+    return run_libreoffice(cmd)
+
+
+# ── 路由逻辑 ──────────────────────────────────────────────
+
+def route_conversion(input_path, input_name, target_format, output_path, tmpdir):
+    """根据输入格式和目标格式选择转换工具"""
+    input_ext = os.path.splitext(input_name)[1].lower()
+
+    if input_ext == ".pdf":
+        # ── PDF 输入 ──
+        if target_format in PDF2DOCX_FORMATS:
+            log(f"route: pdf2docx (PDF → {target_format})")
+            return convert_pdf_to_word(input_path, target_format, output_path)
+
+        if target_format in CAMELOT_FORMATS:
+            log(f"route: camelot (PDF → {target_format})")
+            return convert_pdf_to_excel(input_path, output_path)
+
+        # PDF → HTML/TXT/PDF 等，LibreOffice (Draw) 可以处理
+        log(f"route: libreoffice (PDF → {target_format})")
+        output_dir = os.path.join(tmpdir, "lo_out")
+        os.makedirs(output_dir)
+        rc, stdout, stderr = convert_with_libreoffice(input_path, target_format, output_dir)
+        if rc == 0:
+            base_name = os.path.splitext(input_name)[0]
+            output_ext = FORMAT_EXT.get(target_format, f".{target_format}")
+            found = find_output_file(output_dir, base_name, output_ext)
+            if found:
+                shutil.copy2(found, output_path)
+            else:
+                rc = 1
+                stderr = "libreoffice: no output file"
+        return rc, stdout, stderr
+
+    else:
+        # ── 非 PDF 输入：Office → PDF 或 Office → Office ──
+        log(f"route: libreoffice ({input_ext} → {target_format})")
+        output_dir = os.path.join(tmpdir, "lo_out")
+        os.makedirs(output_dir)
+        rc, stdout, stderr = convert_with_libreoffice(input_path, target_format, output_dir)
+        if rc == 0:
+            base_name = os.path.splitext(input_name)[0]
+            output_ext = FORMAT_EXT.get(target_format, f".{target_format}")
+            found = find_output_file(output_dir, base_name, output_ext)
+            if found:
+                shutil.copy2(found, output_path)
+            else:
+                rc = 1
+                stderr = "libreoffice: no output file"
+        return rc, stdout, stderr
+
+
+# ── HTTP Handler ───────────────────────────────────────────
+
 class ConvertHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        sys.stderr.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {format % args}\n")
+        log(format % args)
 
     def do_POST(self):
         if self.path != "/convert":
@@ -63,7 +236,6 @@ class ConvertHandler(BaseHTTPRequestHandler):
             self.send_error(400, "expected multipart/form-data")
             return
 
-        # 用 cgi 模块解析（Python stdlib）
         try:
             import cgi
             environ = {
@@ -80,13 +252,11 @@ class ConvertHandler(BaseHTTPRequestHandler):
             self.send_error(400, f"parse error: {e}")
             return
 
-        # 提取 target_format
         target_format = form.getfirst("target_format", "")
         if target_format not in ALLOWED_FORMATS:
             self.send_error(400, f"unsupported format: {target_format}")
             return
 
-        # 提取文件
         file_field = form["file"]
         if not file_field.filename:
             self.send_error(400, "no file uploaded")
@@ -97,54 +267,33 @@ class ConvertHandler(BaseHTTPRequestHandler):
             self.send_error(400, "empty file")
             return
 
-        # 创建临时目录
-        tmpdir = tempfile.mkdtemp(prefix="loconvert_")
+        tmpdir = tempfile.mkdtemp(prefix="convert_")
         try:
-            # 写入输入文件（保留原扩展名）
             input_name = file_field.filename
             input_path = os.path.join(tmpdir, input_name)
             with open(input_path, "wb") as f:
                 f.write(input_data)
 
-            # 调用 LibreOffice
-            output_dir = os.path.join(tmpdir, "output")
-            os.makedirs(output_dir)
-
-            cmd = [
-                LIBREOFFICE,
-                "--headless",
-                "--convert-to", target_format,
-                "--outdir", output_dir,
-                input_path,
-            ]
-
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                timeout=120,
-                cwd=tmpdir,
-            )
-
-            if result.returncode != 0:
-                stderr = result.stderr.decode("utf-8", errors="replace")
-                self.send_error(500, f"libreoffice failed: {stderr[:500]}")
-                return
-
-            # 找到输出文件
             base_name = os.path.splitext(input_name)[0]
             output_ext = FORMAT_EXT.get(target_format, f".{target_format}")
-            output_path = os.path.join(output_dir, base_name + output_ext)
+            output_path = os.path.join(tmpdir, base_name + output_ext)
 
-            if not os.path.exists(output_path):
-                # LibreOffice 有时用小写扩展名
-                candidates = os.listdir(output_dir)
-                if candidates:
-                    output_path = os.path.join(output_dir, candidates[0])
-                else:
-                    self.send_error(500, "no output file")
-                    return
+            log(f"input={input_name} ({len(input_data)} bytes) → {target_format}")
 
-            # 读取输出并返回
+            rc, stdout, stderr = route_conversion(
+                input_path, input_name, target_format, output_path, tmpdir
+            )
+
+            log(f"rc={rc} stderr={stderr[:300]}")
+
+            if rc != 0:
+                self.send_error(500, f"conversion failed: {stderr[:500]}")
+                return
+
+            if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
+                self.send_error(500, "no output file or empty output")
+                return
+
             with open(output_path, "rb") as f:
                 output_data = f.read()
 
@@ -173,8 +322,10 @@ class ConvertHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
+# ── 启动 ──────────────────────────────────────────────────
+
 def main():
-    parser = argparse.ArgumentParser(description="LibreOffice HTTP 转换服务")
+    parser = argparse.ArgumentParser(description="文档转换服务")
     parser.add_argument("--port", type=int, default=9090, help="监听端口 (default: 9090)")
     parser.add_argument("--secret", default="", help="访问密钥 (空=不限制)")
     parser.add_argument("--host", default="0.0.0.0", help="监听地址")
@@ -183,18 +334,41 @@ def main():
     global SECRET
     SECRET = args.secret
 
-    # 检查 LibreOffice
+    # 检查依赖
+    missing = []
     if not os.path.exists(LIBREOFFICE):
-        print(f"错误: LibreOffice 未安装或路径不对 ({LIBREOFFICE})")
-        print("安装: sudo apt install libreoffice")
+        missing.append("libreoffice (apt install libreoffice)")
+    try:
+        import pdf2docx
+    except ImportError:
+        missing.append("pdf2docx (pip install pdf2docx)")
+    try:
+        import camelot
+    except ImportError:
+        missing.append("camelot (pip install 'camelot-py[cv]')")
+    try:
+        import openpyxl
+    except ImportError:
+        missing.append("openpyxl (pip install openpyxl)")
+
+    if missing:
+        print("缺少依赖:")
+        for m in missing:
+            print(f"  - {m}")
+        print("\n安装命令:")
+        print("  sudo apt install libreoffice fonts-liberation")
+        print("  pip install pdf2docx 'camelot-py[cv]' openpyxl")
         sys.exit(1)
 
     server = HTTPServer((args.host, args.port), ConvertHandler)
-    print(f"LibreOffice 转换服务启动: {args.host}:{args.port}")
+    print(f"文档转换服务启动: {args.host}:{args.port}")
+    print(f"  LibreOffice: {LIBREOFFICE}")
+    print(f"  pdf2docx: PDF→Word")
+    print(f"  camelot: PDF→Excel")
     if SECRET:
-        print(f"访问密钥: 已启用")
+        print("  访问密钥: 已启用")
     else:
-        print(f"警告: 未设置访问密钥，建议用 --secret 启用")
+        print("  警告: 未设置访问密钥，建议用 --secret 启用")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

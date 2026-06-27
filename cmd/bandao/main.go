@@ -72,37 +72,42 @@ func main() {
 	internal := r.Group("/internal")
 	internal.Use(middleware.InternalAuth(cfg.Security.InternalSecret))
 	{
-		// 工具管理
-		internal.GET("/tools", h.AdminListTools)
-		internal.PUT("/tools/:slug", h.AdminUpdateTool)
-		internal.PUT("/tools/reorder", h.AdminReorderTools)
-
-		// 分类管理
-		internal.GET("/categories", h.AdminListCategories)
-		internal.POST("/categories", h.AdminCreateCategory)
-		internal.PUT("/categories/:id", h.AdminUpdateCategory)
-		internal.DELETE("/categories/:id", h.AdminDeleteCategory)
-
-		// 设置管理
-		internal.GET("/settings", h.AdminGetSettings)
-		internal.PUT("/settings", h.AdminUpdateSettings)
-
-		// 用户管理
-		internal.GET("/users", h.AdminListUsers)
-		internal.PUT("/users/:id", h.AdminUpdateUser)
+		// 非管理员路由（SSO 同步、文件转换可由普通用户触发）
 		internal.POST("/users/sso-sync", h.SSOUserSync)
-
-		// 使用统计
-		internal.GET("/stats", h.AdminGetStats)
-
-		// 解锁码
-		internal.POST("/unlock-codes", h.AdminCreateUnlockCode)
-		internal.GET("/unlock-codes", h.AdminListUnlockCodes)
-
-		// 文件转换
 		internal.POST("/convert/pdf-to-doc", h.ConvertPDFToDoc)
 		internal.POST("/convert/image-compress", h.ConvertImageCompress)
 		internal.POST("/convert/format", h.ConvertFormat)
+
+		// 管理员路由（额外验证 admin 角色）
+		adminRoutes := internal.Group("/")
+		adminRoutes.Use(middleware.AdminRequired())
+		{
+			// 工具管理
+			adminRoutes.GET("/tools", h.AdminListTools)
+			adminRoutes.PUT("/tools/:slug", h.AdminUpdateTool)
+			adminRoutes.PUT("/tools/reorder", h.AdminReorderTools)
+
+			// 分类管理
+			adminRoutes.GET("/categories", h.AdminListCategories)
+			adminRoutes.POST("/categories", h.AdminCreateCategory)
+			adminRoutes.PUT("/categories/:id", h.AdminUpdateCategory)
+			adminRoutes.DELETE("/categories/:id", h.AdminDeleteCategory)
+
+			// 设置管理
+			adminRoutes.GET("/settings", h.AdminGetSettings)
+			adminRoutes.PUT("/settings", h.AdminUpdateSettings)
+
+			// 用户管理
+			adminRoutes.GET("/users", h.AdminListUsers)
+			adminRoutes.PUT("/users/:id", h.AdminUpdateUser)
+
+			// 使用统计
+			adminRoutes.GET("/stats", h.AdminGetStats)
+
+			// 解锁码
+			adminRoutes.POST("/unlock-codes", h.AdminCreateUnlockCode)
+			adminRoutes.GET("/unlock-codes", h.AdminListUnlockCodes)
+		}
 	}
 
 	fmt.Printf("办到后端服务启动: %s\n", cfg.Server.Address)

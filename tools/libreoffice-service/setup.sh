@@ -6,9 +6,12 @@ set -e
 
 SECRET="${1:-}"
 
-echo "=== 1. 安装 LibreOffice ==="
+echo "=== 1. 安装 LibreOffice + 系统依赖 ==="
 apt update
-apt install -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress
+apt install -y libreoffice fonts-liberation ghostscript python3-pip
+
+echo "=== 1.5. 安装 Python 依赖 ==="
+pip3 install pdf2docx "camelot-py[cv]" openpyxl --break-system-packages
 
 echo "=== 2. 创建服务目录 ==="
 mkdir -p /opt/libreoffice-service
@@ -28,7 +31,7 @@ fi
 
 cat > /etc/systemd/system/libreoffice-service.service << EOF
 [Unit]
-Description=LibreOffice HTTP Conversion Service
+Description=Document Conversion Service (LibreOffice + pdf2docx + camelot)
 After=network.target
 
 [Service]
@@ -36,6 +39,7 @@ Type=simple
 User=libreoffice
 WorkingDirectory=/opt/libreoffice-service
 ExecStart=${EXEC_CMD}
+Environment=HOME=/tmp
 Restart=always
 RestartSec=5
 
